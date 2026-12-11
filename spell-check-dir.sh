@@ -93,6 +93,7 @@ COMMAND=(
     --global-dict "$GLOBAL_DICT"
     --output "$OUTPUT_FILE"
     --max-major-words "${SPELL_RUS_MAX_MAJOR:-10}"
+    --warn-major-words "${SPELL_RUS_WARN_MAJOR:-5}"
 )
 
 for ignore_file in "$ROOT_DIR/spell-ignore.txt" "$ROOT_DIR/.spellignore"; do
@@ -109,6 +110,7 @@ rc=$?
 echo "Done! Results saved to: $OUTPUT_FILE"
 
 # 0 -- clean (possibly with info/minor notes)
-# 1 -- at least one major spelling error
+# 66 -- 5..10 distinct suspicious words: job is marked as a warning
+# 1 -- more than 10 distinct suspicious words: spelling error
 # 2 -- internal error
 exit "$rc"

@@ -4,14 +4,15 @@ Russian spelling checker for LaTeX and Typst sources.
 
 The checker is intentionally conservative.  It reports uncertain cases
 (abbreviations, proper nouns, hyphenated compounds, technical neologisms) as
-``info``/``minor`` and only fails the CI job when more than a small allowed
-number (10 by default) of distinct lowercase words look like real typos, i.e.
-are one edit away from a dictionary form.  The issues are always written to
-the report.
+``info``/``minor`` and only reacts to distinct lowercase words that look like
+real typos, i.e. are one edit away from a dictionary form.  Up to 4 such words
+are ignored, 5..10 mark the job as a warning (exit 66), more than 10 fail it.
+The issues are always written to the report.
 
 Exit codes:
-    0 -- no major issues found
-    1 -- at least one major issue found
+    0 -- no major issues found (or fewer than the warning threshold)
+    66 -- 5..10 distinct suspicious words: the job is marked as a warning
+    1 -- more than 10 distinct suspicious words
     2 -- internal error (dictionary cannot be loaded, file cannot be read, ...)
 
 Copyright (c) 2024 Alexander Kostritsky
@@ -45,6 +46,10 @@ WORD_RE = re.compile(r"[А-Яа-яЁё]+(?:[-‑][А-Яа-яЁё]+)*")
 # (terms, names, neologisms) without turning the CI job red.  The issues are
 # still written to the report; only the exit code is relaxed.
 DEFAULT_MAX_MAJOR_WORDS = 10
+
+# At or above this number of distinct suspicious words the job is marked as a
+# warning (exit code 66) instead of passing silently.
+DEFAULT_WARN_MAJOR_WORDS = 5
 
 # Parts of hyphenated words that are not independent dictionary words.
 # They should not turn a compound such as "кто-нибудь" into an error.
@@ -670,8 +675,18 @@ def build_parser() -> argparse.ArgumentParser:
         default=DEFAULT_MAX_MAJOR_WORDS,
         metavar="N",
         help=(
-            "do not fail if at most N distinct words look like typos "
+            "fail when there are more than N distinct words that look like typos "
             f"(default: {DEFAULT_MAX_MAJOR_WORDS}); issues are still reported"
+        ),
+    )
+    parser.add_argument(
+        "--warn-major-words",
+        type=int,
+        default=DEFAULT_WARN_MAJOR_WORDS,
+        metavar="N",
+        help=(
+            "mark the job as a warning (exit 66) when there are at least N "
+            f"distinct words that look like typos (default: {DEFAULT_WARN_MAJOR_WORDS})"
         ),
     )
     return parser
@@ -687,6 +702,7 @@ def legacy_namespace(argv: Sequence[str]) -> argparse.Namespace:
         root=".",
         output=None,
         max_major_words=DEFAULT_MAX_MAJOR_WORDS,
+        warn_major_words=DEFAULT_WARN_MAJOR_WORDS,
     )
 
 
@@ -754,6 +770,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     minor = sum(1 for issue in issues if issue["severity"] == "minor")
     info = sum(1 for issue in issues if issue["severity"] == "info")
     max_major_words = max(0, args.max_major_words)
+    warn_major_words = max(0, args.warn_major_words)
 
     print(
         f"Checked {files_checked} file(s), {words_checked} word(s).",
@@ -761,7 +778,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     )
     print(
         f"Major issues: {major} "
-        f"(distinct words: {len(major_words)}, allowed: {max_major_words})",
+        f"(distinct words: {len(major_words)}, warn at: {warn_major_words}, "
+        f"fail above: {max_major_words})",
         file=sys.stderr,
     )
     print(f"Minor issues: {minor}", file=sys.stderr)
@@ -785,8 +803,17 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         )
         return 1
 
-    # Up to max_major_words distinct suspicious words are allowed: they stay
-    # visible in the report, but the CI job is green.
+    # 5..10 distinct suspicious words do not fail the job, but mark it as a
+    # warning so that the report is not ignored.
+    if len(major_words) >= warn_major_words:
+        print(
+            f"Questionable words: {len(major_words)} "
+            f"(warning threshold: {warn_major_words}) -- job marked as a warning.",
+            file=sys.stderr,
+        )
+        return 66
+
+    # Fewer than warn_major_words distinct suspicious words: the job is green.
     return 0
 
 
